@@ -164,7 +164,6 @@ class ReportExporter:
     def export_to_excel(self, report_type):
         """Экспорт отчета в Excel (без pandas)"""
 
-        # Выбор места сохранения
         filename = filedialog.asksaveasfilename(
             defaultextension=".xlsx",
             filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
@@ -176,38 +175,217 @@ class ReportExporter:
 
         try:
             from openpyxl import Workbook
-            from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+            from openpyxl.styles import Font, PatternFill, Alignment
+            from openpyxl.utils import get_column_letter
+            import datetime  # Правильный импорт
 
-            # Получаем данные
             data = self.get_report_data(report_type)
 
             if not data:
                 messagebox.showwarning("Внимание", "Нет данных для экспорта")
                 return
 
-            # Создаем Excel файл
-            wb = Workbook()
+            # Функция для преобразования дат в строки
+            def convert_dates(obj):
+                if isinstance(obj, dict):
+                    return {k: convert_dates(v) for k, v in obj.items()}
+                elif isinstance(obj, list):
+                    return [convert_dates(item) for item in obj]
+                elif isinstance(obj, datetime.date):
+                    return obj.strftime('%d.%m.%Y')
+                elif isinstance(obj, datetime.datetime):
+                    return obj.strftime('%d.%m.%Y %H:%M')
+                else:
+                    return obj
 
-            # Удаляем стандартный лист
+            data = convert_dates(data)
+
+            wb = Workbook()
             wb.remove(wb.active)
 
-            # Создаем листы в зависимости от типа отчета
             if report_type == "📊 Финансовый отчет":
-                self.create_financial_excel_simple(wb, data)
+                self.create_financial_excel_fixed(wb, data)
             elif report_type == "👥 Отчет по клиентам":
-                self.create_clients_excel_simple(wb, data)
+                self.create_clients_excel_fixed(wb, data)
             elif report_type == "🔧 Отчет по услугам":
-                self.create_services_excel_simple(wb, data)
+                self.create_services_excel_fixed(wb, data)
             elif report_type == "📋 Отчет по заказам":
-                self.create_orders_excel_simple(wb, data)
+                self.create_orders_excel_fixed(wb, data)
 
-            # Сохраняем файл
             wb.save(filename)
-
             messagebox.showinfo("Успех", f"Отчет сохранен:\n{filename}")
 
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось сохранить отчет:\n{str(e)}")
+
+    def create_financial_excel_fixed(self, wb, data):
+        """Создание Excel листа для финансового отчета (с правильными датами)"""
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.utils import get_column_letter
+
+        # Лист с помесячными данными
+        ws = wb.create_sheet("Финансы по месяцам")
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="2c3e50", end_color="2c3e50", fill_type="solid")
+        center_align = Alignment(horizontal="center")
+
+        headers = ["Месяц", "Кол-во заказов", "Выручка (руб.)", "Средний чек (руб.)"]
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center_align
+
+        row = 2
+        for item in data.get("monthly", []):
+            # Месяц уже в формате ГГГГ-ММ, оставляем как есть
+            ws.cell(row=row, column=1, value=item.get('month', ''))
+            ws.cell(row=row, column=2, value=item.get('orders_count', 0))
+            ws.cell(row=row, column=3, value=float(item.get('total_revenue', 0)))
+            avg_check = float(item.get('avg_check', 0)) if item.get('avg_check') else 0
+            ws.cell(row=row, column=4, value=round(avg_check, 2))
+            row += 1
+
+        # Итоговый лист
+        ws_summary = wb.create_sheet("Итоги")
+
+        summary = data.get("summary", {})
+        summary_data = [
+            ["Показатель", "Значение"],
+            ["Всего заказов", summary.get('total_orders', 0)],
+            ["Общая выручка", f"{summary.get('total_revenue', 0):,.2f} руб."],
+            ["Средний чек", f"{summary.get('avg_check', 0):,.2f} руб."],
+            ["Уникальных клиентов", summary.get('unique_clients', 0)]
+        ]
+
+        for r, (key, value) in enumerate(summary_data, 1):
+            cell1 = ws_summary.cell(row=r, column=1, value=key)
+            cell2 = ws_summary.cell(row=r, column=2, value=value)
+            if r == 1:
+                cell1.font = header_font
+                cell1.fill = header_fill
+                cell2.font = header_font
+                cell2.fill = header_fill
+
+        for ws_sheet in [ws, ws_summary]:
+            for column in ws_sheet.columns:
+                max_length = 0
+                column_letter = get_column_letter(column[0].column)
+                for cell in column:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+                adjusted_width = min(max_length + 2, 30)
+                ws_sheet.column_dimensions[column_letter].width = adjusted_width
+
+    def create_orders_excel_fixed(self, wb, data):
+        """Создание Excel листа для отчета по заказам (даты как текст)"""
+        from openpyxl.styles import Font, PatternFill, Alignment, numbers
+        from openpyxl.utils import get_column_letter
+
+        ws = wb.create_sheet("Заказы")
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="9b59b6", end_color="9b59b6", fill_type="solid")
+        center_align = Alignment(horizontal="center")
+
+        headers = ["ID", "Клиент", "Услуга", "Сумма (руб.)", "Статус", "Дата", "Примечания"]
+
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center_align
+
+        row = 2
+        for order in data:
+            ws.cell(row=row, column=1, value=order.get('id', ''))
+            ws.cell(row=row, column=2, value=order.get('client_name', '') or 'Не указан')
+            ws.cell(row=row, column=3, value=order.get('service_name', '') or 'Не указана')
+            amount = float(order.get('total_amount', 0)) if order.get('total_amount') else 0
+            ws.cell(row=row, column=4, value=round(amount, 2))
+            ws.cell(row=row, column=5, value=order.get('status', ''))
+
+            # Записываем дату как текст (с апострофом в начале)
+            order_date = order.get('order_date', '')
+            if order_date:
+                # Добавляем апостроф в начале, чтобы Excel воспринимал как текст
+                ws.cell(row=row, column=6, value="'" + str(order_date))
+            else:
+                ws.cell(row=row, column=6, value='')
+
+            ws.cell(row=row, column=7, value=order.get('notes', '') or '')
+            row += 1
+
+        for column in ws.columns:
+            max_length = 0
+            column_letter = get_column_letter(column[0].column)
+            for cell in column:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 25)
+            ws.column_dimensions[column_letter].width = adjusted_width
+
+    def create_clients_excel_fixed(self, wb, data):
+        """Создание Excel листа для отчета по клиентам (даты как текст)"""
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.utils import get_column_letter
+
+        ws = wb.create_sheet("Клиенты")
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="3498db", end_color="3498db", fill_type="solid")
+        center_align = Alignment(horizontal="center")
+
+        headers = ["ID", "Имя", "Фамилия", "Телефон", "Email", "Адрес",
+                   "Кол-во заказов", "Потрачено (руб.)", "Дата регистрации"]
+
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center_align
+
+        row = 2
+        for client in data:
+            ws.cell(row=row, column=1, value=client.get('id', ''))
+            ws.cell(row=row, column=2, value=client.get('first_name', ''))
+            ws.cell(row=row, column=3, value=client.get('last_name', ''))
+            ws.cell(row=row, column=4, value=client.get('phone', '') or '')
+            ws.cell(row=row, column=5, value=client.get('email', '') or '')
+            ws.cell(row=row, column=6, value=client.get('address', '') or '')
+            ws.cell(row=row, column=7, value=client.get('orders_count', 0))
+            ws.cell(row=row, column=8, value=float(client.get('total_spent', 0)))
+
+            # Дата регистрации как текст
+            created = client.get('created_date')
+            if created:
+                if hasattr(created, 'strftime'):
+                    date_str = created.strftime('%d.%m.%Y')
+                else:
+                    date_str = str(created)
+                ws.cell(row=row, column=9, value="'" + date_str)
+            else:
+                ws.cell(row=row, column=9, value='')
+            row += 1
+
+        for column in ws.columns:
+            max_length = 0
+            column_letter = get_column_letter(column[0].column)
+            for cell in column:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 25)
+            ws.column_dimensions[column_letter].width = adjusted_width
 
 
 
@@ -299,27 +477,56 @@ class ReportExporter:
             cursor.close()
             return data
 
-        elif report_type == "📋 Отчет по заказам":
-            cursor.execute("""
-                SELECT 
-                    o.id,
-                    CONCAT(c.first_name, ' ', c.last_name) as client_name,
-                    s.name as service_name,
-                    o.total_amount,
-                    o.status,
-                    DATE_FORMAT(o.order_date, '%%d.%%m.%%Y %%H:%%i') as order_date,
-                    o.notes
-                FROM orders o
-                LEFT JOIN clients c ON o.client_id = c.id
-                LEFT JOIN services s ON o.service_id = s.id
-                ORDER BY o.order_date DESC
-                LIMIT 500
-            """)
-            data = cursor.fetchall()
-            cursor.close()
-            return data
 
-        return None
+
+        elif report_type == "📋 Отчет по заказам":
+
+            cursor.execute("""
+
+                SELECT 
+
+                    o.id,
+
+                    CONCAT(c.first_name, ' ', c.last_name) as client_name,
+
+                    s.name as service_name,
+
+                    o.total_amount,
+
+                    o.status,
+
+                    DATE_FORMAT(o.order_date, '%%d.%%m.%%Y %%H:%%i') as order_date,
+
+                    o.notes
+
+                FROM orders o
+
+                LEFT JOIN clients c ON o.client_id = c.id
+
+                LEFT JOIN services s ON o.service_id = s.id
+
+                ORDER BY o.order_date DESC
+
+                LIMIT 500
+
+            """)
+
+            data = cursor.fetchall()
+
+            cursor.close()
+
+            # Принудительно преобразуем дату в строку
+
+            for row in data:
+
+                if row.get('order_date'):
+
+                    # Если вдруг пришла не строка, преобразуем
+
+                    if not isinstance(row['order_date'], str):
+                        row['order_date'] = str(row['order_date'])
+
+            return data
 
     def create_financial_excel(self, wb, data):
         """Создание Excel листа для финансового отчета"""

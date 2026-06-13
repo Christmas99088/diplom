@@ -212,13 +212,78 @@ class Database:
         return self.add_order(client_id, service_id, total_amount, notes, status)
 
     def update_order_status(self, order_id, new_status, amount=None, category=None):
-        data = {'status': new_status}
-        if amount:
-            data['amount'] = float(amount) if isinstance(amount, (int, float)) else float(amount.replace(' руб.', ''))
-        if category:
-            data['category'] = category
-        result = self._make_request('PUT', f'/api/orders/{order_id}/status', data, need_auth=True)
-        return result is not None
+        """Обновление статуса заказа с автоматическим созданием финансовой операции"""
+        try:
+            cursor = self.connection.cursor(dictionary=True)
+
+            # Получаем текущий статус и данные заказа
+            cursor.execute("""
+                SELECT o.status, o.total_amount, o.client_id, s.name as service_name
+                FROM orders o
+                LEFT JOIN services s ON o.service_id = s.id
+                WHERE o.id = %s
+            """, (order_id,))
+            result = cursor.fetchone()
+
+            if not result:
+                cursor.close()
+                return False
+
+            current_status = result['status']
+            total_amount = amount or result['total_amount']
+            client_id = result['client_id']
+            service_name = result['service_name']
+
+            # Очищаем сумму от " руб." если это строка
+            if isinstance(total_amount, str):
+                total_amount = float(total_amount.replace(' руб.', '').replace(',', '').strip())
+
+            # Обновляем статус заказа
+            cursor.execute("UPDATE orders SET status = %s WHERE id = %s", (new_status, order_id))
+
+            # Если заказ завершен и раньше не был завершен
+            if new_status == "Завершено" and current_status != "Завершено":
+                # Создаём финансовую операцию дохода
+                cat = category or service_name or "Ремонт автомобилей"
+
+                cursor.execute("""
+                    INSERT INTO financial_transactions 
+                    (transaction_date, transaction_type, category, amount, order_id, client_id, description)
+                    VALUES (CURDATE(), 'income', %s, %s, %s, %s, %s)
+                """, (cat, float(total_amount), order_id, client_id, f"Оплата заказа #{order_id}"))
+
+                print(f"✅ Создана финансовая операция: {cat} на сумму {total_amount} руб.")
+
+                # Добавляем запись в историю автомобиля (если есть)
+                try:
+                    cursor.execute("""
+                        SELECT id FROM client_cars 
+                        WHERE client_id = %s 
+                        ORDER BY id DESC LIMIT 1
+                    """, (client_id,))
+                    car = cursor.fetchone()
+
+                    if car:
+                        cursor.execute("""
+                            INSERT INTO service_history 
+                            (car_id, order_id, service_date, service_type, cost, master_name, notes)
+                            VALUES (%s, %s, CURDATE(), %s, %s, %s, %s)
+                        """, (car['id'], order_id, cat, float(total_amount),
+                              self.user_manager.current_user[
+                                  'full_name'] if self.user_manager.current_user else 'Система',
+                              f"Автоматически из заказа #{order_id}"))
+                        print(f"✅ Запись добавлена в историю автомобиля")
+                except Exception as e:
+                    print(f"⚠️ Не удалось добавить запись в историю: {e}")
+
+            self.connection.commit()
+            cursor.close()
+            print(f"✅ Статус заказа #{order_id} изменен на '{new_status}'")
+            return True
+
+        except Exception as e:
+            print(f"❌ Ошибка обновления статуса заказа: {e}")
+            return False
 
     def delete_order(self, order_id):
         result = self._make_request('DELETE', f'/api/orders/{order_id}', need_auth=True)
@@ -227,11 +292,134 @@ class Database:
         return False, "Ошибка удаления"
 
     def get_financial_report(self, period_type="month", year=None, month=None):
-        # возвращает заглушку, если нужно – можно реализовать через API
-        return {'total_income': 0, 'total_expense': 0, 'profit': 0, 'total_transactions': 0, 'report_data': []}
+        """Получение финансового отчета за период"""
+        try:
+            cursor = self.connection.cursor(dictionary=True)
+
+            if year is None:
+                year = datetime.now().year
+            if month is None:
+                month = datetime.now().month
+
+            conditions = []
+            params = []
+
+            if period_type == "month":
+                conditions.append("YEAR(transaction_date) = %s")
+                conditions.append("MONTH(transaction_date) = %s")
+                params.extend([year, month])
+            elif period_type == "year":
+                conditions.append("YEAR(transaction_date) = %s")
+                params.append(year)
+            else:
+                conditions.append("YEAR(transaction_date) = %s")
+                params.append(year)
+
+            where_clause = " AND ".join(conditions) if conditions else "1=1"
+
+            query = f"""
+                SELECT 
+                    transaction_type,
+                    COALESCE(category, 'Без категории') as category,
+                    COUNT(*) as count,
+                    SUM(amount) as total_amount
+                FROM financial_transactions
+                WHERE {where_clause}
+                GROUP BY transaction_type, category
+                ORDER BY transaction_type, total_amount DESC
+            """
+
+            cursor.execute(query, tuple(params))
+            results = cursor.fetchall()
+
+            total_income = 0
+            total_expense = 0
+
+            report_data = []
+            for row in results:
+                trans_type = row['transaction_type']
+                total = float(row['total_amount']) if row['total_amount'] else 0
+
+                if trans_type == 'income':
+                    total_income += total
+                else:
+                    total_expense += total
+
+                report_data.append((
+                    trans_type,
+                    row['category'],
+                    row['count'],
+                    total
+                ))
+
+            cursor.close()
+
+            print(f"📊 Финансовый отчет: доход={total_income}, расход={total_expense}")
+
+            return {
+                'total_income': total_income,
+                'total_expense': total_expense,
+                'profit': total_income - total_expense,
+                'total_transactions': len(report_data),
+                'report_data': report_data
+            }
+
+        except Exception as e:
+            print(f"❌ Ошибка получения финансового отчета: {e}")
+            return {
+                'total_income': 0,
+                'total_expense': 0,
+                'profit': 0,
+                'total_transactions': 0,
+                'report_data': []
+            }
 
     def get_financial_report_server(self, period_type="month", year=None, month=None):
-        return self.get_financial_report(period_type, year, month)
+        """Получение финансового отчета через API"""
+        try:
+            params = f"?period_type={period_type}"
+            if year:
+                params += f"&year={year}"
+            if month:
+                params += f"&month={month}"
+
+            result = self._make_request('GET', f'/api/financial/report{params}', need_auth=True)
+
+            if result:
+                report_data = []
+                for row in result.get('report_data', []):
+                    report_data.append((
+                        row.get('transaction_type'),
+                        row.get('category'),
+                        row.get('count'),
+                        row.get('total_amount')
+                    ))
+
+                return {
+                    'total_income': result.get('total_income', 0),
+                    'total_expense': result.get('total_expense', 0),
+                    'profit': result.get('profit', 0),
+                    'total_transactions': result.get('total_transactions', 0),
+                    'report_data': report_data
+                }
+
+            return {
+                'total_income': 0,
+                'total_expense': 0,
+                'profit': 0,
+                'total_transactions': 0,
+                'report_data': []
+            }
+
+        except Exception as e:
+            print(f"❌ Ошибка получения финансового отчета: {e}")
+            return {
+                'total_income': 0,
+                'total_expense': 0,
+                'profit': 0,
+                'total_transactions': 0,
+                'report_data': []
+            }
 
     def add_financial_transaction(self, *args, **kwargs):
         pass

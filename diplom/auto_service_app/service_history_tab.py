@@ -258,17 +258,19 @@ class ServiceHistoryTab:
             side=tk.LEFT, padx=10)
 
     def add_service_dialog(self):
+        """Диалог добавления обслуживания с созданием финансовой операции"""
         if not self.current_car_id:
-            messagebox.showwarning("Внимание", "Выберите автомобиль")
+            messagebox.showwarning("Внимание", "Сначала выберите автомобиль")
             return
 
         dialog = tk.Toplevel(self.frame)
         dialog.title("Добавить обслуживание")
-        dialog.geometry("450x550")
+        dialog.geometry("450x600")
         dialog.transient(self.frame)
         dialog.grab_set()
 
-        tk.Label(dialog, text="Добавление записи об обслуживании", font=('Arial', 12, 'bold')).pack(pady=10)
+        tk.Label(dialog, text="Добавление записи об обслуживании",
+                 font=('Arial', 12, 'bold')).pack(pady=10)
 
         frame = tk.Frame(dialog)
         frame.pack(padx=20, pady=10)
@@ -276,8 +278,11 @@ class ServiceHistoryTab:
         # Вид услуги
         tk.Label(frame, text="Вид услуги:*").grid(row=0, column=0, sticky=tk.W, pady=5)
         service_combo = ttk.Combobox(frame, width=27)
-        service_combo['values'] = ["Замена масла", "Замена тормозных колодок", "Замена ремня ГРМ",
-                                   "Диагностика", "Развал-схождение", "Техобслуживание", "Другое"]
+        service_combo['values'] = [
+            "Замена масла", "Замена тормозных колодок", "Замена ремня ГРМ",
+            "Диагностика", "Развал-схождение", "Техобслуживание",
+            "Ремонт двигателя", "Замена АКБ", "Шиномонтаж", "Другое"
+        ]
         service_combo.grid(row=0, column=1, padx=10, pady=5)
 
         # Дата
@@ -296,46 +301,82 @@ class ServiceHistoryTab:
         next_mileage_entry.grid(row=3, column=1, padx=10, pady=5)
 
         # Стоимость
-        tk.Label(frame, text="Стоимость (руб.):").grid(row=4, column=0, sticky=tk.W, pady=5)
+        tk.Label(frame, text="Стоимость (руб.):*").grid(row=4, column=0, sticky=tk.W, pady=5)
         cost_entry = tk.Entry(frame, width=30)
         cost_entry.grid(row=4, column=1, padx=10, pady=5)
 
+        # Тип операции (доход или расход)
+        tk.Label(frame, text="Тип операции:").grid(row=5, column=0, sticky=tk.W, pady=5)
+        operation_type = ttk.Combobox(frame, width=27)
+        operation_type['values'] = ["Доход (услуга)", "Расход (запчасти)"]
+        operation_type.set("Доход (услуга)")
+        operation_type.grid(row=5, column=1, padx=10, pady=5)
+
+        # Категория
+        tk.Label(frame, text="Категория:").grid(row=6, column=0, sticky=tk.W, pady=5)
+        category_entry = tk.Entry(frame, width=30)
+        category_entry.grid(row=6, column=1, padx=10, pady=5)
+        category_entry.insert(0, "Техобслуживание")
+
         # Мастер
-        tk.Label(frame, text="Мастер:").grid(row=5, column=0, sticky=tk.W, pady=5)
+        tk.Label(frame, text="Мастер:").grid(row=7, column=0, sticky=tk.W, pady=5)
         master_entry = tk.Entry(frame, width=30)
         if self.user_manager.current_user:
             master_entry.insert(0, self.user_manager.current_user.get('full_name', ''))
-        master_entry.grid(row=5, column=1, padx=10, pady=5)
+        master_entry.grid(row=7, column=1, padx=10, pady=5)
 
         # Примечания
-        tk.Label(frame, text="Примечания:").grid(row=6, column=0, sticky=tk.W, pady=5)
+        tk.Label(frame, text="Примечания:").grid(row=8, column=0, sticky=tk.W, pady=5)
         notes_text = tk.Text(frame, width=30, height=3)
-        notes_text.grid(row=6, column=1, padx=10, pady=5)
+        notes_text.grid(row=8, column=1, padx=10, pady=5)
 
         def save():
             service_type = service_combo.get()
             mileage = mileage_entry.get()
+            cost = cost_entry.get()
 
-            if not service_type or not mileage:
-                messagebox.showwarning("Внимание", "Заполните вид услуги и пробег")
+            if not service_type or not mileage or not cost:
+                messagebox.showwarning("Внимание", "Заполните вид услуги, пробег и стоимость")
                 return
 
             try:
                 cursor = self.db.connection.cursor()
-                cursor.execute('''
+
+                # Сохраняем запись в историю обслуживания
+                cursor.execute("""
                     INSERT INTO service_history 
                     (car_id, service_date, service_type, mileage, next_mileage, cost, master_name, notes)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                ''', (self.current_car_id, date_picker.get(), service_type, int(mileage),
+                """, (self.current_car_id, date_picker.get(), service_type, int(mileage),
                       int(next_mileage_entry.get()) if next_mileage_entry.get() else None,
-                      float(cost_entry.get()) if cost_entry.get() else 0,
+                      float(cost) if cost else 0,
                       master_entry.get(), notes_text.get("1.0", tk.END).strip()))
+
+                service_record_id = cursor.lastrowid
+
+                # ========== СОЗДАЁМ ФИНАНСОВУЮ ОПЕРАЦИЮ ==========
+                trans_type = 'income' if operation_type.get() == "Доход (услуга)" else 'expense'
+                category = category_entry.get().strip() or service_type
+
+                # Получаем клиента через автомобиль
+                cursor.execute("SELECT client_id FROM client_cars WHERE id = %s", (self.current_car_id,))
+                car = cursor.fetchone()
+                client_id = car[0] if car else None
+
+                cursor.execute("""
+                    INSERT INTO financial_transactions 
+                    (transaction_date, transaction_type, category, amount, client_id, description)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """, (date_picker.get(), trans_type, category, float(cost), client_id,
+                      f"Обслуживание: {service_type}"))
+
                 self.db.connection.commit()
                 cursor.close()
 
-                messagebox.showinfo("Успех", "Запись добавлена")
+                messagebox.showinfo("Успех", "Запись добавлена!\nФинансовая операция создана.")
                 dialog.destroy()
                 self.load_car_history(self.current_car_id)
+
             except ValueError:
                 messagebox.showerror("Ошибка", "Пробег и стоимость должны быть числами")
             except Exception as e:
@@ -343,10 +384,10 @@ class ServiceHistoryTab:
 
         btn_frame = tk.Frame(dialog)
         btn_frame.pack(pady=20)
-        tk.Button(btn_frame, text="Сохранить", command=save, bg='#27ae60', fg='white', padx=20).pack(side=tk.LEFT,
-                                                                                                     padx=10)
-        tk.Button(btn_frame, text="Отмена", command=dialog.destroy, bg='#95a5a6', fg='white', padx=20).pack(
-            side=tk.LEFT, padx=10)
+        tk.Button(btn_frame, text="Сохранить", command=save,
+                  bg='#27ae60', fg='white', padx=20).pack(side=tk.LEFT, padx=10)
+        tk.Button(btn_frame, text="Отмена", command=dialog.destroy,
+                  bg='#95a5a6', fg='white', padx=20).pack(side=tk.LEFT, padx=10)
 
     # ==================== КОНТЕКСТНОЕ МЕНЮ (ТОЛЬКО ПРОСМОТР) ====================
 

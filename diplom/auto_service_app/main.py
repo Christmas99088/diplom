@@ -1473,7 +1473,7 @@ class AutoServiceApp:
 
     @require_permission('edit_orders')
     def change_order_status(self):
-        """Изменение статуса заказа"""
+        """Изменение статуса заказа с автоматическим созданием финансовой операции"""
         selection = self.orders_tree.selection()
         if not selection:
             messagebox.showwarning("Внимание", "Выберите заказ для изменения статуса")
@@ -1485,7 +1485,7 @@ class AutoServiceApp:
 
         order_id = values[0]
         current_status = values[4]
-        amount = values[3]  # Сумма
+        amount = values[3]  # Сумма (например, "3500.00 руб.")
         category = values[2]  # Услуга/категория
 
         # Диалог выбора нового статуса
@@ -1509,18 +1509,20 @@ class AutoServiceApp:
             try:
                 print(f"🔄 Изменение статуса заказа {order_id} на '{new_status}'")
 
-                # Обновляем статус (метод сам добавит запись в историю авто)
+                # Обновляем статус (метод сам добавит финансовую операцию при завершении)
                 result = self.db.update_order_status(order_id, new_status, amount, category)
 
                 if result:
                     messagebox.showinfo("Успех", f"Статус заказа #{order_id} изменен на '{new_status}'")
-                    # Если заказ завершен, показываем доп. информацию
+
+                    # Если заказ завершен, показываем дополнительную информацию
                     if new_status == "Завершено":
                         messagebox.showinfo("Информация",
                                             "Заказ завершен!\n\n"
-                                            "✓ Финансовая операция добавлена\n"
-                                            "✓ Запись добавлена в историю автомобиля\n"
-                                            "✓ Если у клиента нет автомобиля - запись не создана")
+                                            "✓ Финансовая операция дохода добавлена\n"
+                                            "✓ Доход отобразится в финансовом отчёте\n"
+                                            "✓ Если у клиента есть автомобиль - запись добавлена в историю авто")
+
                     self.load_orders()  # Обновляем таблицу
                     self.status_bar.config(text=f"✅ Статус заказа #{order_id} изменен на '{new_status}'")
                 else:
