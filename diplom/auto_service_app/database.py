@@ -15,7 +15,7 @@ class Database:
         # Параметры MySQL (берём из config или значения по умолчанию)
         self.host = getattr(config, 'MYSQL_HOST', 'localhost')
         self.user = getattr(config, 'MYSQL_USER', 'root')
-        self.password = getattr(config, 'MYSQL_PASSWORD', 'root')
+        self.password = getattr(config, 'MYSQL_PASSWORD', '')
         self.database = getattr(config, 'MYSQL_DATABASE', 'auto_service_db')
         self.port = getattr(config, 'MYSQL_PORT', 3306)
 

@@ -17,7 +17,7 @@ from permissions import require_permission, require_role
 class Config:
     MYSQL_HOST = 'localhost'
     MYSQL_USER = 'root'
-    MYSQL_PASSWORD = 'root'  # Ваш пароль MySQL
+    MYSQL_PASSWORD = ''  # Ваш пароль MySQL
     MYSQL_DATABASE = 'auto_service_db'
     MYSQL_PORT = 3306
 

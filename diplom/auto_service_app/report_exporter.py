@@ -218,6 +218,51 @@ class ReportExporter:
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось сохранить отчет:\n{str(e)}")
 
+    def create_services_excel_fixed(self, wb, data):
+        """Создание Excel листа для отчета по услугам (с правильными датами)"""
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from openpyxl.utils import get_column_letter
+
+        ws = wb.create_sheet("Услуги")
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="e74c3c", end_color="e74c3c", fill_type="solid")
+        center_align = Alignment(horizontal="center")
+
+        headers = ["Название", "Категория", "Цена (руб.)",
+                   "Кол-во заказов", "Выручка (руб.)", "Средний чек (руб.)"]
+
+        for col, header in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col, value=header)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = center_align
+
+        row = 2
+        for service in data:
+            ws.cell(row=row, column=1, value=service.get('name', ''))
+            ws.cell(row=row, column=2, value=service.get('category', '') or '')
+            price = float(service.get('price', 0)) if service.get('price') else 0
+            ws.cell(row=row, column=3, value=round(price, 2))
+            ws.cell(row=row, column=4, value=service.get('orders_count', 0))
+            revenue = float(service.get('total_revenue', 0)) if service.get('total_revenue') else 0
+            ws.cell(row=row, column=5, value=round(revenue, 2))
+            avg_rev = float(service.get('avg_revenue', 0)) if service.get('avg_revenue') else 0
+            ws.cell(row=row, column=6, value=round(avg_rev, 2))
+            row += 1
+
+        for column in ws.columns:
+            max_length = 0
+            column_letter = get_column_letter(column[0].column)
+            for cell in column:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 30)
+            ws.column_dimensions[column_letter].width = adjusted_width
+
     def create_financial_excel_fixed(self, wb, data):
         """Создание Excel листа для финансового отчета (с правильными датами)"""
         from openpyxl.styles import Font, PatternFill, Alignment
