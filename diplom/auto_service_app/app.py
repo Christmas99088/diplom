@@ -12,7 +12,7 @@ class Config:
     APP_SIZE = "1200x700"
     MYSQL_HOST = "localhost"
     MYSQL_USER = "root"
-    MYSQL_PASSWORD = ""  # Ваш пароль MySQL
+    MYSQL_PASSWORD = "root"  # Ваш пароль MySQL
     MYSQL_DATABASE = "auto_service_db"
     MYSQL_PORT = 3306
 

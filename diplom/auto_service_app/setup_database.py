@@ -15,7 +15,7 @@ def setup_database():
     # Параметры подключения
     host = "localhost"
     user = "root"
-    password = input("Введите пароль MySQL (оставьте пустым если нет пароля): ") or "кщще"
+    password = input("Введите пароль MySQL (оставьте пустым если нет пароля): ") or "root"
     database = "auto_service_db"
     auth_plugin = 'mysql_native_password'
 

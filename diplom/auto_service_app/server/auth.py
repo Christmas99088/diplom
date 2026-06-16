@@ -1,35 +1,41 @@
-from datetime import datetime, timedelta
+import hashlib
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+from datetime import datetime, timedelta
 from config import Config
 from database import db_manager
 
+# Настройка хеширования паролей
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def verify_password(plain_password, hashed_password):
-    """Проверка пароля"""
-    return pwd_context.verify(plain_password, hashed_password)
-
-
-def get_password_hash(password):
-    """Хеширование пароля"""
-    return pwd_context.hash(password)
+    """Проверка пароля (поддерживает SHA-256 из БД)"""
+    # Проверяем SHA-256 (как в вашей БД)
+    sha256_hash = hashlib.sha256(plain_password.encode()).hexdigest()
+    return sha256_hash == hashed_password
 
 
 def authenticate_user(username: str, password: str):
-    """Аутентификация пользователя"""
+    print(f"🔐 Попытка входа: username={username}, password={password[:3]}***")
+
     query = "SELECT * FROM users WHERE username = %s AND is_active = TRUE"
     users = db_manager.execute_query(query, (username,))
 
     if not users:
+        print(f"❌ Пользователь {username} не найден")
         return None
 
     user = users[0]
+    password_hash = user.get('password_hash')
 
-    # Простая проверка (в реальном проекте используйте хеши)
-    # Здесь для простоты сравниваем напрямую, т.к. в БД уже хеши
-    return user
+    # Проверяем пароль
+    if verify_password(password, password_hash):
+        print(f"✅ Пароль верный для {username}")
+        return user
+
+    print(f"❌ Неверный пароль для {username}")
+    return None
 
 
 def create_access_token(data: dict, expires_delta: timedelta = None):

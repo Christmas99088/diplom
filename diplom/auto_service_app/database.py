@@ -15,7 +15,7 @@ class Database:
         # Параметры MySQL (берём из config или значения по умолчанию)
         self.host = getattr(config, 'MYSQL_HOST', 'localhost')
         self.user = getattr(config, 'MYSQL_USER', 'root')
-        self.password = getattr(config, 'MYSQL_PASSWORD', '')
+        self.password = getattr(config, 'MYSQL_PASSWORD', 'root')
         self.database = getattr(config, 'MYSQL_DATABASE', 'auto_service_db')
         self.port = getattr(config, 'MYSQL_PORT', 3306)
 
@@ -134,7 +134,11 @@ class Database:
 
     def login(self, username, password):
         """Авторизация через API"""
-        result = self._make_request('POST', '/api/auth/login', {'username': username, 'password': password})
+        result = self._make_request('POST', '/api/auth/login', {
+            'username': username,
+            'password': password  # ← Пароль передаётся на сервер
+        })
+
         if result and 'access_token' in result:
             self.token = result['access_token']
             self.current_user = result['user']
@@ -541,7 +545,8 @@ class UserManager:
         self.current_user = None
 
     def authenticate(self, username, password):
-        user = self.db.login(username, password)
+        """Аутентификация через сервер"""
+        user = self.db.login(username, password)  # ← Передаёт пароль на сервер
         if user:
             self.current_user = user
             return user
@@ -864,6 +869,11 @@ class ShiftManager:
             user_id = self.user_manager.current_user['id']
 
         if not user_id:
+            return None
+
+        # Проверяем, есть ли соединение с БД
+        if not self.db.connection:
+            print("⚠️ Нет соединения с базой данных")
             return None
 
         try:
